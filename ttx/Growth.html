@@ -1,0 +1,120 @@
+<!doctype html><html lang="nl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>TTX • Groei</title>
+<style>
+*{box-sizing:border-box}body{background:#f5f4ee;color:#192f2c;font:16px/1.5 system-ui;margin:0}main{max-width:1080px;margin:auto;padding:28px 4%}header,nav,.cards{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid #bdcbc6;padding-bottom:18px;letter-spacing:1px}strong{font-size:21px}small{font-weight:650;color:#82601b;background:#ffedc5;padding:6px 12px;border-radius:20px}button,label,select{cursor:pointer;background:#123d36;color:white;border:0;border-radius:8px;padding:11px 16px;font:inherit}select,button+button{background:#dfe9e3;color:#193e37}h1{font-size:clamp(30px,5vw,46px);letter-spacing:-1.6px;margin:26px 0 12px}h2{font-size:20px;margin:0 0 12px}section,.card{background:white;border-radius:15px;padding:22px;margin-top:16px;overflow:auto}.card{flex:1;min-width:170px;align-self:stretch}.card b{display:block;font-size:30px;font-variant-numeric:tabular-nums}table{width:100%;border-collapse:collapse;white-space:nowrap}td,th{text-align:right;border-bottom:1px solid #e8ede7;padding:12px 8px}td:first-child,th:first-child{text-align:left}th{font-size:13px;color:#57746d}#advice{background:#123d36;color:white}progress{width:100%;accent-color:#23866f}p{overflow-wrap:anywhere}#error{color:#a53621}input{max-width:100%}footer{margin-top:22px;font-size:14px}nav{margin-bottom:20px}
+</style>
+<main><header><strong>TTX / TOP TRENDY XXL</strong><small>PUBLICATIE GEBLOKKEERD</small></header>
+<h1>Organische groei</h1>
+<nav><label>JSON laden <input type=file id=file accept=".json" hidden></label><button id=sample>Voorbeeldbestand</button><button id=demo>Demo herstellen</button></nav>
+<p id=error role=alert></p><div id=output></div>
+<footer>Europe/Warsaw · PLN · Alleen lokale verwerking. Geen netwerkverkeer of automatische publicatie. Bezoekers zijn unieke aangeleverde ID’s per dag. Kanaaltoewijzing volgt het eerste bezoek van die dag. Bijdrage is netto-omzet min opgegeven variabele kosten.</footer></main>
+<script id="engine">
+const localDay=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Warsaw',year:'numeric',month:'2-digit',day:'2-digit'})
+function check(ok,msg){if(!ok)throw Error(msg)}
+function date(t){
+ check(typeof t==='string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(t)&&Number.isFinite(Date.parse(t))&&new Date(t).toISOString()===t.slice(0,-1)+'.000Z','Ongeldige UTC-tijd')
+ return localDay.format(new Date(t))
+}
+const validID=x=>typeof x==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(x)
+const cash=x=>Number.isSafeInteger(x)&&x>=0&&x<=1e9
+function analyse(x){
+ check(Array.isArray(x.days)&&x.days.length>0&&x.days.length<=366&&Array.isArray(x.channels)&&x.channels.length&&x.channels.length<=50&&x.channels.every(validID)&&new Set(x.channels).size===x.channels.length,'Controleer dagen en kanalen')
+ const seen=new Map(),reports=[]
+ for(const d of x.days){
+  check(date(d.day+'T12:00:00Z')===d.day&&(!reports.length||Date.parse(d.day)-Date.parse(reports.at(-1).day)===86400000),'Dag ontbreekt of staat dubbel')
+  check(d.complete===true&&Array.isArray(d.events)&&d.expected===d.events.length&&d.expected<=200000,'Dag incompleet of aantal wijkt af')
+  const rows=new Map(x.channels.map(c=>[c,{channel:c,visitors:0,buyers:0,orders:0,revenue:0,cost:0}]))
+  const visitors=new Map(),buyers=new Set(),events=[]
+  let duplicates=0
+  for(const e of d.events){
+   check(validID(e.id)&&validID(e.visitor)&&date(e.time)===d.day,'Identificatie of dag klopt niet')
+   const key=e.type+'/'+e.id, value=JSON.stringify(e)
+   if(seen.has(key)){check(seen.get(key)===value,'Conflicterend ID');duplicates++;continue}
+   seen.set(key,value)
+   check(e.type==='visit'||e.type==='order','Type onbekend')
+   if(e.type==='visit')check(rows.has(e.channel)&&typeof e.human==='boolean','Kanaal of bezoekerscontrole ontbreekt')
+   else check(cash(e.net)&&cash(e.cost)&&e.currency==='PLN','Orderbedragen in PLN-grosz vereist')
+   events.push(e)
+  }
+  events.sort((a,b)=>a.time.localeCompare(b.time)||b.type.localeCompare(a.type)||a.id.localeCompare(b.id))
+  for(const e of events){
+   if(e.type==='visit'){
+    if(e.human&&!visitors.has(e.visitor)){visitors.set(e.visitor,e.channel);rows.get(e.channel).visitors++}
+   }else{
+    const r=rows.get(visitors.get(e.visitor))
+    check(r,'Order zonder voorafgaand menselijk bezoek op dezelfde dag')
+    r.orders++;r.revenue+=e.net;r.cost+=e.cost
+    if(!buyers.has(e.visitor)){buyers.add(e.visitor);r.buyers++}
+   }
+  }
+  for(const r of rows.values()){
+   r.contribution=r.revenue-r.cost
+   r.rate=r.visitors?r.buyers/r.visitors:null
+   r.margin=r.revenue?r.contribution/r.revenue:null
+  }
+  reports.push({day:d.day,visitors:visitors.size,buyers:buyers.size,duplicates,rows:[...rows.values()]})
+ }
+ return reports
+}
+function proposal(days){
+ const hold='Geen voorkeur. Verzamel twee volledige dagen met per kanaal per dag minstens 300 bezoekers en 25 kopers, positieve bijdrage en zonder dubbele gebeurtenissen.'
+ if(days.length<2)return hold
+ const leaders=days.slice(-2).map(d=>{
+  if(d.duplicates||d.rows.length<2||d.rows.some(r=>r.visitors<300||r.buyers<25||r.contribution<=0))return null
+  const [a,...rest]=[...d.rows].sort((a,b)=>b.rate-a.rate)
+  function bound(r,s){
+   const n=r.visitors,p=r.rate,z=1.96
+   return (p+z*z/(2*n)+s*z*Math.sqrt(p*(1-p)/n+z*z/(4*n*n)))/(1+z*z/n)
+  }
+  return rest.every(b=>bound(a,-1)>bound(b,1)&&a.contribution/a.visitors>b.contribution/b.visitors)?a.channel:null
+ })
+ return leaders[0]&&leaders[0]===leaders[1]?'Testvoorstel voor '+leaders[0]+'. Vergelijk twee openingen bij willekeurig verdeelde bezoekers met hetzelfde product en dezelfde prijs. Meet bijdrage per bezoeker. Dit is een aanwijzing, geen bewezen winnaar.':hold
+}
+function fixture(){
+ return {demo:true,channels:['instagram','reddit'],days:['2026-12-10','2026-12-11'].map(day=>{
+ const events=[]
+ for(let i=0;i<1008;i++){
+ const visitor='v'+i,id=day+'_'+i
+ events.push({type:'visit',id,visitor,time:day+'T09:00:00Z',channel:i<1000?'instagram':'reddit',human:true})
+ if(i<30||i===1000)events.push({type:'order',id,visitor,time:day+'T11:00:00Z',net:10000,cost:8800,currency:'PLN'})
+ }
+ return {day,events,complete:true,expected:events.length}
+ })}
+}
+</script>
+<script>
+const el=id=>document.getElementById(id),pln=n=>(n/100).toLocaleString('nl-NL',{style:'currency',currency:'PLN'}),pct=n=>n===null?'—':(100*n).toFixed(2)+'%'
+function download(name,data){
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)
+}
+function render(x,demo){
+ const days=analyse(x)
+ function show(i){
+ const d=days[i],sum=k=>d.rows.reduce((a,r)=>a+r[k],0)
+ const cards=[['Unieke bezoekers',d.visitors],['Kopers',d.buyers],['Bestellingen',sum('orders')],['Bijdrage',pln(sum('contribution'))]]
+ el('output').innerHTML='<header><b>'+(demo?'DEMO · fictieve cijfers':'IMPORT · zelf aangeleverde cijfers')+'</b><select aria-label="Meetdag" id="day">'+days.map((r,j)=>'<option value="'+j+'" '+(i===j?'selected':'')+'>'+r.day+'</option>').join('')+'</select></header>'+
+ '<div class="cards">'+cards.map(([k,v])=>'<div class="card">'+k+'<b>'+v+'</b></div>').join('')+'</div>'+
+ '<section><h2>Dagdoel · 1.500 tot 2.000 bezoekers</h2><progress max="2000" value="'+d.visitors+'"></progress>'+ (d.visitors>=1500?'Ondergrens bereikt':'Nog '+(1500-d.visitors)+' tot de ondergrens')+' · '+d.duplicates+' dubbele gebeurtenissen genegeerd</section>'+
+ '<section><h2>Resultaten per kanaal</h2><table><tr><th>Kanaal</th><th>Bezoekers</th><th>Kopers</th><th>Conversie</th><th>Bijdrage</th><th>Marge</th></tr>'+d.rows.map(r=>'<tr>'+[r.channel,r.visitors,r.buyers,pct(r.rate),pln(r.contribution),pct(r.margin)].map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</table></section>'+
+ '<section id="advice"><h2>Volgende test</h2>'+proposal(days.slice(0,i+1))+'</section>'+
+ '<section><h2>Concept voor de kerstcampagne</h2><p>Co podarować komuś, kto „niczego nie potrzebuje”? Zobacz 10 pomysłów na prezent i wybierz jeden, który naprawdę się przyda.</p><select aria-label="Kanaal" id="source">'+x.channels.map(c=>'<option>'+c+'</option>').join('')+'</select><p id="link"></p><button id="save">Dagrapport downloaden</button></section>'
+ el('day').onchange=e=>show(+e.target.value)
+ const link=()=>el('link').textContent='https://www.toptrendyxxl.com/?utm_source='+el('source').value+'&utm_medium=organic_social&utm_campaign=top_10_xmas_present_2026'
+ el('source').onchange=link;link()
+ el('save').onclick=()=>download((demo?'DEMO-':'TTX-')+d.day+'.json',{demo,publication:false,report:d,advice:proposal(days.slice(0,i+1))})
+ }
+ el('error').textContent='';show(days.length-1)
+}
+el('sample').onclick=()=>download('TTX-demo.json',fixture())
+let generation=0
+el('file').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return
+ const token=++generation
+ e.target.value='';el('output').replaceChildren()
+ try{check(f.size<25000000,'Bestand te groot');const x=JSON.parse(await f.text());if(token===generation)render(x,true===x.demo)}
+ catch(err){if(token===generation)el('error').textContent='Import geblokkeerd. '+err.message}
+}
+el('demo').onclick=()=>{generation++;render(fixture(),true)}
+render(fixture(),true)
+</script></html>
